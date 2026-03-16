@@ -1,0 +1,44 @@
+# Build Artifacts
+build/
+bin/
+obj/
+out/
+vdbg_temp/
+
+# MSVC specific
+*.pdb
+*.ilk
+*.exe
+*.obj
+*.sln
+*.vcxproj
+*.filters
+*.user
+.vs/
+
+# Crash Dumps (These are massive)
+*.dmp
+
+# Debugging logs/outputs
+crash_stack.txt
+crash_err.txt
+vdbg_resolve.py
+vdbg_parser.py
+parse_minidump.py
+parse_dump.py
+
+# External Binaries (ProcDump)
+procdump.exe
+procdump64.exe
+procdump.zip
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+env/
+tests/__pycache__/
+
+# OS specific
+Thumbs.db
+.DS_Store

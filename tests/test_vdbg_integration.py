@@ -156,8 +156,12 @@ class VdbgIntegrationTests(unittest.TestCase):
                 with contextlib.redirect_stdout(stdout):
                     exit_code = vdbg.main(["--work-dir", str(work_dir), "--analyze-dump", str(dump_path), "--locals"])
             self.assertEqual(exit_code, 0)
-            self.assertIn("--- LOCALS ---", stdout.getvalue())
+            output = stdout.getvalue()
+            self.assertIn("Locals / arguments", output)
+            self.assertIn("mirrored_id = 14 (0xe) @ 0x5000", output)
             self.assertTrue((work_dir / "symbols").exists())
+            self.assertTrue(any((work_dir / "logs").glob("*.report.txt")))
+            self.assertTrue(any((work_dir / "logs").glob("*.report.json")))
 
     def test_real_fixture_analysis_if_environment_supports_it(self):
         build_dir = os.environ.get("VDBG_BUILD_DIR")
@@ -183,7 +187,8 @@ class VdbgIntegrationTests(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 exit_code = vdbg.main(["--work-dir", temp_dir, str(exe_path), "--extra-spicey"])
             self.assertEqual(exit_code, 0)
-            self.assertIn("CRASH DETECTED", stdout.getvalue())
+            self.assertIn("Summary", stdout.getvalue())
+            self.assertIn("Crash:", stdout.getvalue())
 
 
 if __name__ == "__main__":

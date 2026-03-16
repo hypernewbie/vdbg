@@ -22,10 +22,6 @@ vdbg_temp/
 # Debugging logs/outputs
 crash_stack.txt
 crash_err.txt
-vdbg_resolve.py
-vdbg_parser.py
-parse_minidump.py
-parse_dump.py
 
 # External Binaries (ProcDump)
 procdump.exe

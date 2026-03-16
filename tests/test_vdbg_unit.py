@@ -1,4 +1,5 @@
 import contextlib
+import json
 import subprocess
 import shutil
 import sys
@@ -121,9 +122,10 @@ class VdbgUnitTests(unittest.TestCase):
             warnings=["example warning"],
         )
         formatted = vdbg.format_analysis_result(result, show_locals=True, verbose=True)
-        self.assertIn("--- LOCALS ---", formatted)
+        self.assertIn("Locals / arguments", formatted)
+        self.assertIn("Locals:", formatted)
         self.assertIn("mirrored_id = 14 (0xe) @ 0x1000", formatted)
-        self.assertIn("--- WARNINGS ---", formatted)
+        self.assertIn("Warnings / missing evidence", formatted)
 
     def test_format_typed_value_decodes_booleans_floats_and_pointers(self):
         self.assertEqual(vdbg.format_typed_value(b"\x01", "bool"), "true")
@@ -195,10 +197,85 @@ class VdbgUnitTests(unittest.TestCase):
         )
         self.assertEqual(parsed.work_dir, "temp_root")
         self.assertTrue(parsed.no_symbol_server)
-        self.assertTrue(parsed.locals)
+        self.assertEqual(parsed.locals, "crash")
         self.assertTrue(parsed.dump_only)
         self.assertEqual(parsed.exe, "crash_test.exe")
         self.assertIn("--extra-spicey", parsed.args)
+
+    def test_select_backend_auto_defaults_to_hybrid_on_windows(self):
+        capabilities = vdbg.CapabilityReport(
+            python_version="3.13.0",
+            minidump_available=True,
+            dbghelp=vdbg.ToolCapability(name="dbghelp", available=True, path="dbghelp.dll"),
+            llvm_symbolizer=vdbg.ToolCapability(name="llvm-symbolizer", available=False, reason="not found"),
+            llvm_pdbutil=vdbg.ToolCapability(name="llvm-pdbutil", available=False, reason="not found"),
+            lldb=vdbg.ToolCapability(name="lldb", available=False, reason="not found"),
+        )
+        backend, reason = vdbg.select_backend("auto", capabilities)
+        self.assertEqual(backend, "hybrid")
+        self.assertIn("Windows", reason)
+
+    def test_parse_llvm_symbolizer_json_output_expands_inline_frames(self):
+        payload = json.dumps(
+            {
+                "Address": "0x401000",
+                "ModuleName": "fixture.exe",
+                "Frames": [
+                    {"FunctionName": "deep_crash", "FileName": "crash.cpp", "Line": 14, "Column": 3},
+                    {"FunctionName": "inline_helper", "FileName": "crash.cpp", "Line": 8, "Column": 1, "Inline": True},
+                ],
+            }
+        )
+        parsed = vdbg.parse_llvm_symbolizer_json_output(payload)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["name"], "deep_crash")
+        self.assertFalse(parsed[0]["inline"])
+        self.assertEqual(parsed[1]["name"], "inline_helper")
+        self.assertTrue(parsed[1]["inline"])
+
+    def test_format_json_report_contains_llm_sections(self):
+        result = vdbg.AnalysisResult(
+            dump_path=Path("sample.dmp"),
+            crash="deep_crash [crash.cpp:14]",
+            rip=0x1234,
+            rsp=0x5678,
+            frames=[vdbg.FrameInfo(address=0x1234, display="deep_crash [crash.cpp:14]")],
+            warnings=["missing pdb"],
+            summary=vdbg.SummaryInfo(crash="deep_crash [crash.cpp:14]", backend_selected="hybrid"),
+            exception=vdbg.ExceptionInfo(code=0xC0000005, code_name="Access Violation"),
+            fingerprint=vdbg.FingerprintInfo(signature="deadbeefcafebabe", key="k"),
+        )
+        payload = json.loads(vdbg.format_json_report(result))
+        for key in ("summary", "status", "exception", "crash_thread", "threads", "modules", "evaluations", "memory", "disassembly", "fingerprint", "warnings"):
+            self.assertIn(key, payload)
+
+    def test_status_emitter_records_start_and_end_events(self):
+        emitter = vdbg.StatusEmitter(quiet=True)
+        with emitter.phase("dump parse", backend="hybrid"):
+            pass
+        self.assertEqual([event.state for event in emitter.events], ["start", "end"])
+        self.assertEqual(emitter.events[0].phase, "dump parse")
+
+    def test_build_fingerprint_is_stable(self):
+        exception = vdbg.ExceptionInfo(code=0xC0000005, code_name="Access Violation")
+        frames = [
+            vdbg.FrameInfo(address=0x401000, display="deep_crash [crash.cpp:14]", function="deep_crash"),
+            vdbg.FrameInfo(address=0x401100, display="main [crash.cpp:32]", function="main"),
+        ]
+        fingerprint_a = vdbg.build_fingerprint(exception, frames, "fixture.exe")
+        fingerprint_b = vdbg.build_fingerprint(exception, frames, "fixture.exe")
+        self.assertEqual(fingerprint_a.signature, fingerprint_b.signature)
+        self.assertIn("deep_crash", fingerprint_a.synopsis)
+
+    def test_probe_external_tool_marks_unlaunchable_binary_unavailable(self):
+        with self.temp_dir() as temp_dir:
+            fake_lldb = Path(temp_dir) / "lldb.exe"
+            fake_lldb.write_bytes(b"binary")
+            failure = subprocess.CompletedProcess([str(fake_lldb), "--version"], 0xC0000135, stdout="", stderr="")
+            with mock.patch.object(vdbg, "run_command", return_value=failure):
+                capability = vdbg.probe_external_tool("lldb", str(fake_lldb), [])
+        self.assertFalse(capability.available)
+        self.assertIn("launch failed", capability.reason)
 
 
 if __name__ == "__main__":
